@@ -13,7 +13,7 @@ use crate::pack::check_slug;
 use crate::policy::GatedRequest;
 
 /// Bump this and add a step in `init` whenever the tables change.
-const DB_VERSION: i64 = 3;
+const DB_VERSION: i64 = 5;
 
 const MIGRATION_1: &str = "
 CREATE TABLE study_sessions (
@@ -80,14 +80,17 @@ pub struct CardDraft {
     pub back: String,
 }
 
-/// One line of study history.
+/// One saved attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSummary {
     pub id: i64,
     pub mode: String,
     pub context: String,
     pub prompt: String,
+    pub attempt: String,
     pub created_at: String,
+    /// `None` if no model answered.
+    pub feedback: Option<String>,
 }
 
 #[derive(Debug)]
@@ -123,6 +126,17 @@ impl Database {
         if version < 3 {
             tx.execute_batch(MIGRATION_2)?;
         }
+        // Version 4 renamed the "socratic_quiz" mode to "quiz".
+        if version < 4 {
+            tx.execute(
+                "UPDATE study_sessions SET mode = 'quiz' WHERE mode = 'socratic_quiz'",
+                [],
+            )?;
+        }
+        // Version 5 keeps the model's feedback next to the attempt.
+        if version < 5 {
+            tx.execute_batch("ALTER TABLE study_sessions ADD COLUMN feedback TEXT")?;
+        }
         tx.pragma_update(None, "user_version", DB_VERSION)?;
         tx.commit()?;
         Ok(Self { conn })
@@ -143,22 +157,32 @@ impl Database {
         Ok(self.conn.last_insert_rowid())
     }
 
+    pub fn save_feedback(&self, session_id: i64, feedback: &str) -> Result<(), DbError> {
+        self.conn.execute(
+            "UPDATE study_sessions SET feedback = ?1 WHERE id = ?2",
+            params![feedback, session_id],
+        )?;
+        Ok(())
+    }
+
     /// Newest first.
     pub fn sessions(&self) -> Result<Vec<SessionSummary>, DbError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, mode, context, prompt, created_at
+            "SELECT id, mode, context, prompt, attempt, created_at, feedback
              FROM study_sessions ORDER BY id DESC",
         )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(SessionSummary {
-                id: row.get(0)?,
-                mode: row.get(1)?,
-                context: row.get(2)?,
-                prompt: row.get(3)?,
-                created_at: row.get(4)?,
-            })
-        })?;
+        let rows = stmt.query_map([], read_session)?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// One saved attempt, or `None` if there is no such ID.
+    pub fn session(&self, id: i64) -> Result<Option<SessionSummary>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, mode, context, prompt, attempt, created_at, feedback
+             FROM study_sessions WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query_map([id], read_session)?;
+        Ok(rows.next().transpose()?)
     }
 
     pub fn add_card_draft(
@@ -260,6 +284,20 @@ impl Database {
     }
 }
 
+/// Turns a `study_sessions` row into a struct. The column order must match the
+/// queries above.
+fn read_session(row: &rusqlite::Row) -> rusqlite::Result<SessionSummary> {
+    Ok(SessionSummary {
+        id: row.get(0)?,
+        mode: row.get(1)?,
+        context: row.get(2)?,
+        prompt: row.get(3)?,
+        attempt: row.get(4)?,
+        created_at: row.get(5)?,
+        feedback: row.get(6)?,
+    })
+}
+
 /// An earlier `card sync` could create `card_drafts` with a different layout
 /// before the database was set up. Rename it, keeping whatever is in it.
 fn set_aside_old_card_table(conn: &Connection) -> Result<(), DbError> {
@@ -293,7 +331,7 @@ mod tests {
     fn records_a_gated_session() {
         let db = db();
         let gated = enforce_study_gate(StudyRequest {
-            mode: StudyMode::SocraticQuiz,
+            mode: StudyMode::Quiz,
             context: WorkContext::Practice,
             prompt: "TCP".into(),
             attempt: "it opens connections using three".into(),
@@ -303,7 +341,7 @@ mod tests {
         let sessions = db.sessions().unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].id, id);
-        assert_eq!(sessions[0].mode, "socratic_quiz");
+        assert_eq!(sessions[0].mode, "quiz");
         assert_eq!(sessions[0].context, "practice");
     }
 
@@ -372,7 +410,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             Database::open(&path),
-            Err(DbError::NewerSchema(4))
+            Err(DbError::NewerSchema(6))
         ));
         std::fs::remove_file(path).unwrap();
     }
@@ -414,5 +452,27 @@ mod tests {
             .query_row("SELECT deck_name FROM card_drafts_old", [], |r| r.get(0))
             .unwrap();
         assert_eq!(kept, "keep me");
+    }
+
+    #[test]
+    fn old_quiz_history_is_renamed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v3.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(MIGRATION_1).unwrap();
+        conn.execute_batch(MIGRATION_2).unwrap();
+        conn.execute_batch(
+            "INSERT INTO study_sessions (mode, context, prompt, attempt)
+             VALUES ('socratic_quiz', 'practice', 'TCP', 'kept')",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 3).unwrap();
+        drop(conn);
+
+        let session = Database::open(&path).unwrap().session(1).unwrap().unwrap();
+        assert_eq!(
+            (session.mode.as_str(), session.attempt.as_str()),
+            ("quiz", "kept")
+        );
     }
 }

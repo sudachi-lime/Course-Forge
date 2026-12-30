@@ -31,7 +31,7 @@ use thiserror::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StudyMode {
-    SocraticQuiz,
+    Quiz,
     NoteOrganize,
     ConceptCheck,
     DraftCritique,
@@ -42,7 +42,7 @@ impl StudyMode {
     /// research-backed thresholds.
     pub const fn min_attempt_words(self) -> usize {
         match self {
-            Self::SocraticQuiz => 5,
+            Self::Quiz => 5,
             Self::ConceptCheck => 10,
             Self::NoteOrganize => 20,
             Self::DraftCritique => 50,
@@ -51,7 +51,7 @@ impl StudyMode {
 
     /// Every mode, for menus and tests.
     pub const ALL: [Self; 4] = [
-        Self::SocraticQuiz,
+        Self::Quiz,
         Self::NoteOrganize,
         Self::ConceptCheck,
         Self::DraftCritique,
@@ -60,7 +60,7 @@ impl StudyMode {
     /// Stable name used by serde, the CLI and the database.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::SocraticQuiz => "socratic_quiz",
+            Self::Quiz => "quiz",
             Self::NoteOrganize => "note_organize",
             Self::ConceptCheck => "concept_check",
             Self::DraftCritique => "draft_critique",
@@ -257,7 +257,7 @@ mod tests {
     use super::*;
 
     const ALL_MODES: [StudyMode; 4] = [
-        StudyMode::SocraticQuiz,
+        StudyMode::Quiz,
         StudyMode::NoteOrganize,
         StudyMode::ConceptCheck,
         StudyMode::DraftCritique,

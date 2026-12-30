@@ -38,6 +38,7 @@ pub enum ConfigError {
 pub struct Settings {
     pub web: WebSettings,
     pub anki: AnkiSettings,
+    pub ollama: OllamaSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +51,27 @@ pub struct WebSettings {
 impl Default for WebSettings {
     fn default() -> Self {
         Self { port: 3000 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OllamaSettings {
+    /// Set to `false` to save attempts without asking a model.
+    pub enabled: bool,
+    /// Where Ollama is listening. Your attempts are sent to this address.
+    pub url: String,
+    /// Any model you have pulled with `ollama pull`.
+    pub model: String,
+}
+
+impl Default for OllamaSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            url: "http://127.0.0.1:11434".into(),
+            model: "gemma4:12b".into(),
+        }
     }
 }
 

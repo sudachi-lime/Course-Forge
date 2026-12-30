@@ -10,6 +10,16 @@ fn home(name: &str) -> PathBuf {
     dir
 }
 
+/// Point Ollama at a closed port, so tests never talk to a real model.
+fn no_model(home: &Path) {
+    std::fs::create_dir_all(home.join("config")).unwrap();
+    std::fs::write(
+        home.join("config/config.json"),
+        r#"{"ollama":{"url":"http://127.0.0.1:1"}}"#,
+    )
+    .unwrap();
+}
+
 fn run(home: &Path, args: &[&str], stdin: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_course-forge"))
         .args(args)
@@ -28,7 +38,7 @@ fn study(context: &str) -> [&str; 7] {
     [
         "study",
         "--mode",
-        "socratic_quiz",
+        "quiz",
         "--context",
         context,
         "--prompt",
@@ -51,14 +61,17 @@ fn rejected_attempts_save_nothing() {
 #[test]
 fn accepted_attempt_shows_in_history() {
     let home = home("accepted");
+    no_model(&home);
     let out = run(
         &home,
         &study("practice"),
         "it opens connections using three messages",
     );
     assert!(out.status.success(), "{out:?}");
+    // No model is running, which must not lose the attempt.
+    assert!(String::from_utf8_lossy(&out.stderr).contains("No feedback"));
     let history = run(&home, &["history"], "");
-    assert!(String::from_utf8_lossy(&history.stdout).contains("socratic_quiz"));
+    assert!(String::from_utf8_lossy(&history.stdout).contains("quiz"));
     std::fs::remove_dir_all(home).unwrap();
 }
 
@@ -80,7 +93,8 @@ fn card_add_list_discard() {
     let list = run(&home, &["card", "list"], "");
     assert!(String::from_utf8_lossy(&list.stdout).contains("SSH port?"));
     assert!(run(&home, &["card", "discard", "1"], "").status.success());
-    assert!(run(&home, &["card", "list"], "").stdout.is_empty());
+    let empty = run(&home, &["card", "list"], "");
+    assert!(String::from_utf8_lossy(&empty.stdout).contains("No cards waiting"));
     std::fs::remove_dir_all(home).unwrap();
 }
 
@@ -132,4 +146,26 @@ fn config_file_is_created_and_read() {
     let out = run(&home, &["config"], "");
     assert!(String::from_utf8_lossy(&out.stdout).contains("web port: 8123"));
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn saved_attempts_can_be_read_back() {
+    let home = home("show");
+    no_model(&home);
+    let answer = "it opens connections using three messages";
+    run(&home, &study("practice"), answer);
+    let shown = run(&home, &["show", "1"], "");
+    assert!(String::from_utf8_lossy(&shown.stdout).contains(answer));
+    assert!(!run(&home, &["show", "2"], "").status.success());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn scripts_are_told_what_is_missing() {
+    let home = home("missing");
+    let out = run(&home, &["study", "-m", "quiz"], "");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("missing --context"));
+    let live = run(&home, &["study", "-m", "quiz", "-c", "live"], "");
+    assert!(String::from_utf8_lossy(&live.stderr).contains("live assessment"));
+    assert!(!home.exists());
 }

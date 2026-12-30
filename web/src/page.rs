@@ -9,6 +9,7 @@ use course_forge_core::policy::{StudyMode, StudyRequest, WorkContext};
 pub struct Message {
     text: Option<String>,
     is_error: bool,
+    feedback: Option<String>,
 }
 
 impl Message {
@@ -16,13 +17,20 @@ impl Message {
         Self {
             text: text.map(str::to_string),
             is_error: false,
+            feedback: None,
         }
+    }
+
+    pub fn with_feedback(mut self, feedback: Option<String>) -> Self {
+        self.feedback = feedback;
+        self
     }
 
     pub fn error(text: String) -> Self {
         Self {
             text: Some(text),
             is_error: true,
+            feedback: None,
         }
     }
 }
@@ -59,7 +67,7 @@ fn escape(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-/// `socratic_quiz` reads better as "Socratic quiz".
+/// `concept_check` reads better as "Concept check".
 fn label(name: &str) -> String {
     let spaced = name.replace('_', " ");
     let mut chars = spaced.chars();
@@ -101,6 +109,8 @@ fn layout(body: &str) -> String {
   table {{ width: 100%; border-collapse: collapse; }}
   th, td {{ text-align: left; vertical-align: top; padding: .35rem; border-bottom: 1px solid #8884; overflow-wrap: anywhere; }}
   td button {{ margin: 0; }}
+  summary {{ cursor: pointer; }}
+  .attempt {{ white-space: pre-wrap; margin-top: .35rem; }}
   .notice, .error {{ padding: .5rem .75rem; border-left: 4px solid #2a7; }}
   .error {{ border-color: #c33; }}
 </style>
@@ -129,6 +139,14 @@ pub fn home(
         let _ = write!(body, "<p class=\"{class}\">{}</p>", escape(text));
     }
 
+    if let Some(feedback) = &message.feedback {
+        let _ = write!(
+            body,
+            "<h2>Feedback</h2><div class=\"attempt\">{}</div>",
+            escape(feedback)
+        );
+    }
+
     let modes = StudyMode::ALL.map(StudyMode::as_str);
     let contexts = WorkContext::ALL.map(WorkContext::as_str);
     // A line break right after <textarea> is dropped by browsers, so one is
@@ -148,6 +166,7 @@ pub fn home(
 <textarea id="attempt" name="attempt" rows="8">
 {attempt}</textarea>
 <button>Save attempt</button>
+<p>Feedback can take a minute the first time.</p>
 </form>
 <h2>Card drafts</h2>
 <form method="post" action="/cards">
@@ -194,10 +213,16 @@ pub fn home(
         for s in sessions {
             let _ = write!(
                 body,
-                "<tr><td>{}</td><td>{}</td><td>{}</td></tr>",
+                "<tr><td>{}</td><td>{}</td><td><details><summary>{}</summary>\
+                 <div class=\"attempt\">{}</div>{}</details></td></tr>",
                 escape(&s.created_at),
                 escape(&label(&s.mode)),
                 escape(&s.prompt),
+                escape(&s.attempt),
+                s.feedback.as_deref().map_or_else(String::new, |f| format!(
+                    "<strong>Feedback</strong><div class=\"attempt\">{}</div>",
+                    escape(f)
+                )),
             );
         }
         body.push_str("</table>");

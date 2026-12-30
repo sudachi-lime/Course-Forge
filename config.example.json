@@ -4,5 +4,10 @@
   },
   "anki": {
     "url": "http://127.0.0.1:8765"
+  },
+  "ollama": {
+    "enabled": true,
+    "url": "http://127.0.0.1:11434",
+    "model": "gemma4:12b"
   }
 }

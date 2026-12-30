@@ -47,11 +47,18 @@ fn post(uri: &str, origin: &str, form: &str) -> Request<Body> {
 }
 
 const OURS: &str = "http://127.0.0.1:3000";
-const STUDY: &str = "mode=socratic_quiz&context=practice&prompt=TCP&attempt=";
+const STUDY: &str = "mode=quiz&context=practice&prompt=TCP&attempt=";
 
 #[tokio::test]
 async fn gate_applies_and_typed_text_is_kept() {
     let (dir, paths, app) = setup();
+    // A closed port, so tests never talk to a real model.
+    std::fs::create_dir_all(dir.join("config")).unwrap();
+    std::fs::write(
+        paths.config_file(),
+        r#"{"ollama":{"url":"http://127.0.0.1:1"}}"#,
+    )
+    .unwrap();
 
     let (status, page) = send(&app, post("/study", OURS, &format!("{STUDY}no+idea"))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);

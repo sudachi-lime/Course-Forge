@@ -21,7 +21,7 @@ course-forge is an open-source, degree-agnostic study coach written in Rust, int
 | Ingest local files | Working (simple citation matching) |
 | Web UI | Basic: study, history, card drafts |
 | Obsidian notebook writer | Library only, no command yet |
-| AI feedback | Not built, no model is called |
+| AI feedback | Ollama, tested against a stand-in only |
 
 ## Building
 
@@ -43,8 +43,10 @@ So far it has only been tested on Linux.
 course-forge paths
 course-forge config
 course-forge pack validate packs/example-degree-pack.json
-course-forge study --mode socratic_quiz --context practice --prompt "TCP"
+course-forge study                 # asks you everything
+course-forge study -m quiz -c practice -p "TCP"
 course-forge history
+course-forge show 1
 course-forge card add --course EX-NET101 --front "SSH port?" --back "22"
 course-forge card list
 course-forge card discard 1
@@ -52,7 +54,9 @@ course-forge card sync
 course-forge ingest --path notes.md
 ```
 
-`study` reads your attempt from standard input. Finish with Ctrl-D (Windows: Ctrl-Z, then Enter).
+In a terminal, `study` and `card add` ask for anything you leave out. Finish an attempt with a single `.` on its own line. If it is too short, you can keep adding to it.
+
+In a script, pass every option and pipe the attempt in.
 
 `card sync` needs Anki running with the AnkiConnect add-on. Cards go to a deck named after the course code, using the `Basic` note type.
 
@@ -63,6 +67,16 @@ course-forge-web
 ```
 
 Then open <http://127.0.0.1:3000>. It only accepts connections from the same computer and has no login.
+
+## AI feedback
+
+Install [Ollama](https://ollama.com), then download the model:
+
+```sh
+ollama pull gemma4:12b
+```
+
+After an attempt is accepted and saved, the model replies with hints and questions. It is told not to give the answer, and to be stricter with graded work, but models don't always follow instructions. If Ollama isn't running, your attempt is still saved. Set `ollama.enabled` to `false` to turn feedback off.
 
 ## Settings
 
@@ -80,6 +94,11 @@ Settings are in `config.json`. Edit it any time after installing, then restart t
   },
   "anki": {
     "url": "http://127.0.0.1:8765"
+  },
+  "ollama": {
+    "enabled": true,
+    "url": "http://127.0.0.1:11434",
+    "model": "gemma4:12b"
   }
 }
 ```
@@ -90,7 +109,7 @@ Set `COURSE_FORGE_HOME` to keep config and data in a folder of your choice.
 
 | Mode | Minimum words | Practice | Graded assignment | Live assessment |
 |---|---|---|---|---|
-| `socratic_quiz` | 5 | Yes | No | No |
+| `quiz` | 5 | Yes | No | No |
 | `concept_check` | 10 | Yes | Yes | No |
 | `note_organize` | 20 | Yes | No | No |
 | `draft_critique` | 50 | Yes | Yes | No |
@@ -109,8 +128,7 @@ packs/        example degree pack (fictional)
 ## Roadmap
 
 ### Study loop
-- [ ] Connect Ollama, with timeouts and an offline fallback
-- [ ] Show feedback after an attempt, restricted further for graded work
+- [ ] Quiz that asks you questions
 - [ ] Load degree packs and tie sessions and cards to courses and topics
 
 ### Notes and material

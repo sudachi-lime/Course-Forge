@@ -18,9 +18,10 @@ use axum::routing::{get, post};
 use serde::Deserialize;
 use tokio::net::TcpListener;
 
+use course_forge_core::ai::{AiProvider, OllamaProvider};
 use course_forge_core::config::AppPaths;
 use course_forge_core::db::{Database, DbError};
-use course_forge_core::policy::{StudyRequest, enforce_study_gate};
+use course_forge_core::policy::{GatedRequest, StudyRequest, enforce_study_gate};
 
 /// What every request handler can see.
 #[derive(Clone)]
@@ -124,17 +125,30 @@ async fn guard(State(app): State<App>, request: Request, next: Next) -> Response
 #[derive(Deserialize)]
 struct Flash {
     done: Option<String>,
+    /// The session just saved, so its feedback can be shown.
+    session: Option<i64>,
 }
 
 async fn home(State(app): State<App>, Query(flash): Query<Flash>) -> Result<Html<String>, Failure> {
     // Only our own fixed messages are shown, never text from the address bar.
     let notice = match flash.done.as_deref() {
-        Some("study") => Some("Attempt saved. AI feedback is not available yet."),
+        Some("study") => Some("Attempt saved."),
+        Some("no-model") => {
+            Some("Attempt saved, but no feedback: Ollama did not answer. See the server's output.")
+        }
         Some("card") => Some("Card added."),
         Some("discard") => Some("Card discarded."),
         _ => None,
     };
-    render(&app, page::Message::notice(notice), &Default::default())
+    let feedback = match flash.session {
+        Some(id) => app.database()?.session(id)?.and_then(|s| s.feedback),
+        None => None,
+    };
+    render(
+        &app,
+        page::Message::notice(notice).with_feedback(feedback),
+        &Default::default(),
+    )
 }
 
 fn render(app: &App, message: page::Message, typed: &page::Typed) -> Result<Html<String>, Failure> {
@@ -159,12 +173,45 @@ async fn study(
     Form(request): Form<StudyRequest>,
 ) -> Result<Response, Failure> {
     let typed = page::Typed::study(&request);
-    match enforce_study_gate(request) {
-        Ok(gated) => {
-            app.database()?.record_session(&gated)?;
-            Ok(Redirect::to("/?done=study").into_response())
+    let gated = match enforce_study_gate(request) {
+        Ok(gated) => gated,
+        Err(reason) => return rejected(&app, reason.to_string(), typed),
+    };
+    // Saved before asking the model, so a slow or missing model loses nothing.
+    let id = app.database()?.record_session(&gated)?;
+    let done = if ask_model(&app, id, &gated).await? {
+        "study"
+    } else {
+        "no-model"
+    };
+    Ok(Redirect::to(&format!("/?done={done}&session={id}")).into_response())
+}
+
+/// Save the model's feedback on a session. Returns `false` if it should have
+/// answered and didn't.
+async fn ask_model(app: &App, id: i64, request: &GatedRequest) -> Result<bool, Failure> {
+    let settings = app
+        .paths
+        .load_settings()
+        .map_err(|e| Failure(e.to_string()))?
+        .ollama;
+    if !settings.enabled {
+        return Ok(true);
+    }
+    // No database connection is held while waiting: it can take a while.
+    let reply = match OllamaProvider::new(&settings) {
+        Ok(provider) => provider.feedback(request).await,
+        Err(e) => Err(e),
+    };
+    match reply {
+        Ok(feedback) => {
+            app.database()?.save_feedback(id, &feedback)?;
+            Ok(true)
         }
-        Err(reason) => rejected(&app, reason.to_string(), typed),
+        Err(e) => {
+            eprintln!("no feedback: {e}");
+            Ok(false)
+        }
     }
 }
 
