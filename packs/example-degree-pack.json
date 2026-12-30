@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "example-it-degree",
+  "title": "Example IT Degree (fictional)",
+  "courses": [
+    {
+      "code": "EX-NET101",
+      "title": "Introductory Networking",
+      "topics": [
+        { "id": "addressing", "title": "IP addressing and subnetting" },
+        { "id": "transport", "title": "TCP and UDP" }
+      ]
+    },
+    {
+      "code": "EX-LNX101",
+      "title": "Introductory Linux Administration",
+      "topics": [
+        { "id": "permissions", "title": "File ownership and permissions" },
+        { "id": "services", "title": "Managing system services" }
+      ]
+    }
+  ]
+}
